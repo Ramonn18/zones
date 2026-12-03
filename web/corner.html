@@ -25,7 +25,7 @@
   h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); }
   label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; color: var(--dim); }
   input, button { font: inherit; color: var(--text); background: #1b2740; border: 1px solid #2c3d5e; border-radius: 6px; padding: 5px 9px; }
-  input[type=number] { width: 80px; }
+  input[type=number] { width: 66px; }
   button { cursor: pointer; }
   button:hover, button.on { border-color: var(--accent); }
   button.on { background: var(--accent); color: #111; font-weight: 600; }
@@ -97,10 +97,10 @@
     </section>
     <section>
       <h2>2. Fit it to the corner</h2>
-      <p class="hint">Drag the six pins in the preview: 1 and 6 on the left wall's outer edge, 2 and 5 on the fold, 3 and 4 on the right wall's outer edge. Arrow keys nudge the chosen pin; Shift for more. The grid's squares are 10 cm: when they measure 10 cm on both walls, it fits.</p>
-      <label>Left wall, width (cm) <input id="leftW" type="number" min="20" max="400"></label>
-      <label>Right wall, width (cm) <input id="rightW" type="number" min="20" max="400"></label>
-      <label>Height (cm) <input id="height" type="number" min="20" max="300"></label>
+      <p class="hint">Drag the six pins in the preview: 1 and 6 on the left wall's outer edge, 2 and 5 on the fold, 3 and 4 on the right wall's outer edge. Arrow keys nudge the chosen pin; Shift for more. The grid's squares are 10 cm (3.94 in): when they measure 10 cm on both walls, it fits. Sizes can be typed in cm or inches.</p>
+      <label>Left wall, width <input id="leftW" type="number" min="20" max="400" step="0.1"> cm <input id="leftWIn" type="number" min="8" max="158" step="0.5"> in</label>
+      <label>Right wall, width <input id="rightW" type="number" min="20" max="400" step="0.1"> cm <input id="rightWIn" type="number" min="8" max="158" step="0.5"> in</label>
+      <label>Height <input id="height" type="number" min="20" max="300" step="0.1"> cm <input id="heightIn" type="number" min="8" max="118" step="0.5"> in</label>
       <div class="row"><button id="undo" title="⌘Z">Undo</button><button id="redo" title="⇧⌘Z">Redo</button><button id="reset">Reset pins</button></div>
       <div class="status" id="pinStatus"></div>
     </section>
@@ -146,7 +146,7 @@
 import { createCornerProjection } from "./src/cornerProjection.js";
 import { PINS, defaultCorner, projToCorner } from "./src/corner.js";
 import { SCENES, muralObjects, pickables, clueOf, layoutFits, newHunt, updateHunt, reachNext, stepBack } from "./src/mural.js";
-import { calibrationDots, brightness, findArea, findDot, fitCamera, implausible, cornerToCamera, createPresence, makeWay, isPointing, createPointer } from "./src/people.js";
+import { calibrationDots, brightness, findArea, findDot, fitCamera, implausible, cornerToCamera, lookOf, cameraShift, createPresence, makeWay, isPointing, createPointer } from "./src/people.js";
 import { ROOM1 } from "./src/room1.js";
 import { loadCornerState, saveCornerState, setupOf, applySetup, savedSetups, storeSetups } from "./src/cornerState.js";
 
@@ -173,6 +173,7 @@ function showSizes() {
   $("leftW").value = state.corner.left.width;
   $("rightW").value = state.corner.right.width;
   $("height").value = state.corner.height;
+  for (const id of ["leftW", "rightW", "height"]) $(`${id}In`).value = Math.round(+$(id).value / 2.54 * 10) / 10;
 }
 function showOutput() {
   $("brightness").value = Math.round(state.output.brightness * 100);
@@ -224,7 +225,8 @@ const toggleBlackout = () => { state.blackout = !state.blackout; publish(); };
 $("blackout").addEventListener("click", toggleBlackout);
 $("reset").addEventListener("click", () => { remember(); state.corner.pins = defaultCorner().pins; publish(); });
 for (const [id, set] of [["leftW", v => state.corner.left.width = v], ["rightW", v => state.corner.right.width = v], ["height", v => state.corner.height = v]]) {
-  $(id).addEventListener("change", e => { remember(); set(Math.max(20, +e.target.value || 100)); publish(); });
+  $(id).addEventListener("change", e => { remember(); set(Math.max(20, +e.target.value || 100)); showSizes(); publish(); });
+  $(`${id}In`).addEventListener("change", e => { remember(); set(Math.max(20, Math.round((+e.target.value || 40) * 25.4) / 10)); showSizes(); publish(); });
 }
 
 // ---- Output ----------------------------------------------------------------------------------
@@ -407,8 +409,16 @@ if (IN_APP) {
     if (seen) seenHands = { hands: seen.hands || [], at };
   };
 }
+let camLabel = "";
 function useCamera(id, label) {
   try { localStorage.setItem(CAMERA_KEY, id); } catch {}
+  // Each camera has its own fit: switching cameras switches fits (a fit from before fits were kept
+  // per camera goes with the camera in use now).
+  camLabel = label; moved = null;
+  state.cameraFits ||= {};
+  if (state.cameraFit && !state.cameraFit.camera) state.cameraFits[label] = { ...state.cameraFit, camera: label };
+  state.cameraFit = state.cameraFits[label] || null;
+  publish();
   camStatus(`Camera: ${label}`, true);
   if (IN_APP) return window.webkit.messageHandlers.camera.postMessage({ action: "start", id });
   startBrowserCamera(id).catch(err => camStatus(`Camera failed: ${err.message || err.name}`));
@@ -492,8 +502,10 @@ function seenOverlay(mask) {
 const calibStatus = (text, ok = false) => { $("calibStatus").textContent = text; $("calibStatus").className = `status ${ok ? "ok" : ""}`; };
 const showFit = () => {
   const f = state.cameraFit;
-  if (!f) return calibStatus(calibFailed || "The camera isn't fitted to the walls yet");
+  if (calibFailed) return calibStatus(f ? `${calibFailed} Still using the earlier fit.` : calibFailed);
+  if (!f) return calibStatus("The camera isn't fitted to the walls yet");
   const stale = f.size && (f.size.left !== state.corner.left.width || f.size.right !== state.corner.right.width || f.size.height !== state.corner.height);
+  if (moved) return calibStatus(`The camera moved since it was fitted (about ${moved}% of the picture): calibrate again`);
   calibStatus(stale ? "The walls' sizes changed since the camera was fitted: calibrate again" : `Camera fitted to the walls · within ${f.error.toFixed(1)} cm`, !stale);
 };
 const grabCanvas = Object.assign(document.createElement("canvas"), { width: 320, height: 180 });
@@ -505,6 +517,20 @@ function grab() {
   return brightness(g.getImageData(0, 0, grabCanvas.width, grabCanvas.height));
 }
 let calibrating = false, calibFailed = "", lastCalibration = [];
+// Whether the camera has moved since its fit (checked every 2 s; it takes 3 checks in a row to
+// say so, so a person walking past doesn't): null, or how far (% of the picture).
+let moved = null, movedVotes = 0, lastMoveCheck = 0, lastShift = null;
+function checkCameraMoved() {
+  const f = state.cameraFit, now = performance.now();
+  if (sim || !picture || !f?.look || calibrating || now - lastMoveCheck < 2000) return;
+  lastMoveCheck = now;
+  const r = cameraShift(f.look, grab()), far = Math.hypot(r.dx, r.dy);
+  lastShift = { dx: +r.dx.toFixed(1), dy: +r.dy.toFixed(1), gain: +r.gain.toFixed(3), match: +r.match.toFixed(3) };
+  movedVotes = far >= 2 && r.gain > 0.05 ? movedVotes + 1 : 0;
+  const was = moved;
+  moved = movedVotes >= 3 ? Math.round(far) : movedVotes === 0 ? null : moved;
+  if (was !== moved) showFit();
+}
 async function calibrate() {
   if (calibrating) return;
   if (!sim && !picture) return calibStatus("Start the camera first");
@@ -552,14 +578,17 @@ async function calibrate() {
         return { ok: !r.miss && r.strength >= strong, r };
       }, 3000);
       const cam = step.result.r;
-      lastCalibration.push(step.result.ok ? { strength: cam.strength } : { ...cam, miss: cam.miss || "too faint" });
+      lastCalibration.push(step.result.ok ? { strength: cam.strength, wall: dot.wall, cam: [+cam.x.toFixed(4), +cam.y.toFixed(4)] } : { ...cam, wall: dot.wall, miss: cam.miss || "too faint" });
       if (step.result.ok) found.push({ dot, cam });
       before = step.frame;
     }
     const fit = fitCamera(found, state.corner);
     calibFailed = fit.failed ? `Calibration failed: ${fit.failed}.` : "";
     if (fit.failed) calibStatus(`Calibration failed: ${fit.failed}. Dim the room's lights and check the camera sees the whole corner.`);
-    else { state.cameraFit = fit; showFit(); }
+    else {
+      fit.camera = camLabel; fit.look = lookOf(black); fit.at = new Date().toISOString();
+      state.cameraFit = fit; state.cameraFits[camLabel || "camera"] = fit; moved = null; showFit();
+    }
   } catch (err) {
     calibFailed = `Calibration failed: ${err.message}.`;
     calibStatus(calibFailed);
@@ -608,7 +637,7 @@ function simTarget() {
 
 const presence = createPresence(), steadyPointer = createPointer();
 let lastPreview = 0;
-let moves = {}, lastTick = performance.now(), aim = null, handsStatus = "", autoCalibrated = false;
+let movesFor = null, moves = {}, lastTick = performance.now(), aim = null, handsStatus = "", autoCalibrated = false;
 // Each frame: where people are on the corner, and where the drawings go to make way.
 function people(dt) {
   if (sim && walkSince) { const w = walker(performance.now()); sim.setPerson(w, w.moving ? "walk" : "stand"); }
@@ -618,8 +647,10 @@ function people(dt) {
   }
   if (sim) { sim.update(); if (simPointing) seenHands = { hands: sim.hands(), at: performance.now() }; }
   const mask = sim ? sim.personMask() : peopleMask && performance.now() - peopleMask.at < 1000 ? peopleMask : null;
+  checkCameraMoved();
   const fresh = state.cameraFit && !state.cameraFit.failed;
   const field = mask && fresh && state.output.makeWay && state.mode === "play" && !state.calib ? presence.update(mask, state.cameraFit, state.corner, dt) : null;
+  if (movesFor !== state.hunt.layout?.seed) { moves = {}; movesFor = state.hunt.layout?.seed; } // a new hunt: its drawings start at home
   moves = makeWay(muralObjects(state.hunt), field, state.corner, moves, dt, aim?.cursor ? { ...aim.cursor, r: 20 } : null); // (aim: last frame's)
   // A hand pointing with its index finger: where it aims, and the scene it points at.
   const hands = seenHands && performance.now() - seenHands.at < 400 ? seenHands.hands : [];
@@ -656,8 +687,29 @@ if (IN_APP && window.webkit?.messageHandlers?.status) setInterval(() => {
     aim: aim && { mode: aim.mode, scene: aim.scene, cursor: aim.cursor, from: aim.from, to: aim.to },
     hunt: $("huntStatus").textContent, lastCalibration, cameraFitError: state.cameraFit?.error ?? null,
     framesFromCamera: !!picture, maskAge: peopleMask ? Math.round(performance.now() - peopleMask.at) : null,
+    pins: state.corner.pins, sizes: { left: state.corner.left.width, right: state.corner.right.width, height: state.corner.height },
+    projSize, remoteDone, cameraMoved: moved, cameraShift: lastShift, fits: Object.keys(state.cameraFits || {}),
   });
 }, 1000);
+
+// In Zones.app: remote steps from web/.remote.json (written from a terminal, or by Claude while
+// fitting the projector). Each file has an id; a new id runs its steps once, in order.
+let remoteDone = null;
+if (IN_APP) setInterval(async () => {
+  let cmd;
+  try { cmd = await (await fetch(`.remote.json?t=${Date.now()}`, { cache: "no-store" })).json(); } catch { return; }
+  if (!cmd?.id || cmd.id === remoteDone || calibrating || !(Date.now() - cmd.at < 30000)) return; // stale ones never run
+  remoteDone = cmd.id;
+  for (const a of cmd.steps || []) {
+    if (a.pins?.length === 6) { remember(); state.corner.pins = a.pins.map(p => ({ x: +p.x, y: +p.y })); }
+    if (a.sizes) { remember(); Object.assign(state.corner.left, { width: a.sizes.left ?? state.corner.left.width }); Object.assign(state.corner.right, { width: a.sizes.right ?? state.corner.right.width }); state.corner.height = a.sizes.height ?? state.corner.height; showSizes(); }
+    if (a.pattern) { state.output.pattern = a.pattern; showOutput(); }
+    if (a.mode) setMode(a.mode);
+    if (a.blackout !== undefined) state.blackout = !!a.blackout;
+    publish();
+    if (a.calibrate) await calibrate();
+  }
+}, 700);
 
 function frame() {
   const now = performance.now(), dt = Math.min(0.1, (now - lastTick) / 1000);

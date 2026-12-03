@@ -11,7 +11,7 @@ export const defaultOutput = () => ({ brightness: 1, soft: 0, pattern: "grid", m
 const MODES = ["frame", "fit", "play", "off"];
 
 export function loadCornerState() {
-  const state = { mode: "fit", selected: -1, blackout: false, corner: defaultCorner(), output: defaultOutput(), cameraFit: null };
+  const state = { mode: "fit", selected: -1, blackout: false, corner: defaultCorner(), output: defaultOutput(), cameraFit: null, cameraFits: {} };
   try {
     const saved = JSON.parse(localStorage.getItem(KEY));
     if (saved) applySetup(state, saved);
@@ -24,12 +24,15 @@ export function saveCornerState(state) {
 }
 
 // A setup: everything needed to bring the corner back, as plain data (for files and saved setups).
-// cameraFit: how the camera's picture maps onto the walls (people.js), or null until it's fitted.
-export const setupOf = state => ({ app: "zones-corner", version: 1, mode: state.mode, corner: state.corner, output: state.output, cameraFit: state.cameraFit });
+// cameraFit: how the camera in use maps onto the walls (people.js), or null until it's fitted.
+// cameraFits: every camera's own fit, by the camera's name, so each camera (or a second one
+// later) keeps its fit when switching between them.
+export const setupOf = state => ({ app: "zones-corner", version: 1, mode: state.mode, corner: state.corner, output: state.output, cameraFit: state.cameraFit, cameraFits: state.cameraFits });
 export function applySetup(state, setup) {
   if (setup.corner) state.corner = { ...defaultCorner(), ...setup.corner };
   if (setup.output) state.output = { ...defaultOutput(), ...setup.output };
   if ("cameraFit" in setup) state.cameraFit = setup.cameraFit;
+  state.cameraFits = setup.cameraFits || state.cameraFits || {};
   if (MODES.includes(setup.mode)) state.mode = setup.mode;
 }
 

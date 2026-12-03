@@ -70,6 +70,15 @@ export const ACCESSORIES = {
 // Drawings that float around the compass before the hunt starts, then fly off with its burst.
 const FLOATERS = [["star", 4], ["fish", 5], ["clouds", 6], ["star", 3]];
 
+// Where the start words ("POINT AT THE COMPASS…", about 26 cm wide) go: above the compass, kept
+// on the walls and off the fold, on the compass's side of it.
+const START_WORDS = { w: 28, h: 6 };
+export function startWordsAt(compass, L, W) {
+  let x = Math.min(W - 16, Math.max(16, compass.x));
+  if (Math.abs(x - L) < START_WORDS.w / 2 + 1) x = compass.x < L ? L - START_WORDS.w / 2 - 1 : L + START_WORDS.w / 2 + 1;
+  return { x, y: compass.y - compass.size * 0.62 - 5, ...START_WORDS };
+}
+
 // ---- Laying out a hunt -----------------------------------------------------------------------
 // A small seeded random generator, so a layout can be made again from its seed.
 function random(seed) {
@@ -157,12 +166,12 @@ export function makeLayout(c, seed = Math.floor(Math.random() * 2 ** 31)) {
 
   // Everything else on the walls, thrown at random where it fits: clear of the stops, the posters
   // and each other. kind: what it is; returns whether it found a place.
-  const scenery = [];
+  const scenery = [], words = startWordsAt(scenes[0], L, W);
   const fits = (p, size) => {
     const half = size / 2;
     if (p.x < half + 2 || p.x > W - half - 2 || p.y < half + 2 || p.y > H - half - 2 || !offFold(p.x, half * 0.6)) return false;
     if (dist(p, scenes[0]) < scenes[0].size * 0.7 + half + 3 || dist(p, { x: scenes[0].x, y: scenes[0].y + scenes[0].size * 0.62 + 4 }) < 10 + half) return false;
-    if (dist(p, { x: scenes[0].x, y: scenes[0].y - scenes[0].size * 0.62 - 5 }) < 14) return false; // the compass's instructions
+    if (inRect(p, words, half + 1)) return false; // the compass's instructions
     if (clues.some(r => r && inRect(p, r, half + 1.5))) return false;
     return !scenery.some(o => dist(p, o) < SPACING * (0.6 + 0.4 * rand()) + (o.size + size) * 0.25);
   };
@@ -225,9 +234,11 @@ export const newHunt = (c = defaultCorner(), now = Date.now()) =>
 // (people.js). A drawing's move is moves[key] = [dx, dy] (cm).
 export const muralObjects = hunt => !hunt?.layout ? [] : [
   ...hunt.layout.scenes.map(s => ({ key: `scene:${s.id}`, x: s.x, y: s.y + 2, r: s.size * 0.65 })), // its label hangs below
-  ...hunt.layout.scenery.map((o, i) => ({ key: `scenery:${i}`, x: o.x, y: o.y, r: o.size * 0.6 })),
+  ...hunt.layout.scenery.flatMap((o, i) => o.role === "target" ? [] : [{ key: `scenery:${i}`, x: o.x, y: o.y, r: o.size * 0.6 }]),
 ];
 const moved = (moves, key) => moves?.[key] || [0, 0];
+// A drawing's move key: a hidden character moves with the stop it turns into, so it pops out in place.
+const keyOf = (o, i) => (o.role === "target" ? `scene:${SCENES[o.stop].id}` : `scenery:${i}`);
 // The stops where they are now (moved out of people's way).
 function placedScenes(hunt, moves) {
   return hunt.layout.scenes.map(s => { const [dx, dy] = moved(moves, `scene:${s.id}`); return { ...s, x: s.x + dx, y: s.y + dy }; });
@@ -244,7 +255,7 @@ export function pickables(hunt, moves, now) {
   }
   return hunt.layout.scenery.flatMap((o, k) => {
     if (o.stop !== hunt.step || popOf(hunt, o.zone, o, now) < 0.5) return [];
-    const [dx, dy] = moved(moves, `scenery:${k}`);
+    const [dx, dy] = moved(moves, keyOf(o, k));
     return [{ id: o.role === "target" ? SCENES[o.stop].id : `decoy:${k}`, x: o.x + dx, y: o.y + dy, r: Math.max(PICK_R, o.size * 0.75), size: o.size }];
   });
 }
@@ -418,7 +429,7 @@ export function drawMural(ctx, artist, c, px, hunt, now, moves, aim) {
     }
     if (!pop) return;
     const nope = hunt.nope?.id === `decoy:${i}` ? Math.max(0, 1 - (now - hunt.nope.at) / NOPE_MS) : 0;
-    const [dx, dy] = moved(moves, `scenery:${i}`), drift = o.art === "waves" ? 1.5 : 0.7; // everything floats a little
+    const [dx, dy] = moved(moves, keyOf(o, i)), drift = o.art === "waves" ? 1.5 : 0.7; // everything floats a little
     drawCharacter(artist, o.art, o.acc, o.x + dx + Math.sin(now / 2100 + i) * drift, o.y + dy + Math.sin(now / 1500 + i * 1.7) * 0.6, o.size * pop,
       { seed: i % 12, now, line: 0.35, rotate: nope * Math.sin(now / 35) * 0.35 });
   });
@@ -459,7 +470,8 @@ export function drawMural(ctx, artist, c, px, hunt, now, moves, aim) {
   pointerMarks(ctx, artist, hunt, aim, pickables(hunt, moves, now), now);
   if (hunt.step === 0 && compass && popOf(hunt, 0, compass, now) >= 1) {
     ctx.font = "700 2px system-ui"; ctx.textAlign = "center"; ctx.fillStyle = INK;
-    const x = Math.min(W - 16, Math.max(16, compass.x)), y = compass.y - compass.size * 0.62 - 5;
+    const { x, y, w, h } = startWordsAt(compass, c.left.width, W);
+    ctx.fillStyle = "#000"; ctx.fillRect(x - w / 2, y - h / 2, w, h); ctx.fillStyle = INK; // floaters pass behind the words
     ctx.fillText("POINT AT THE COMPASS", x, y - 1.3); ctx.fillText("TO START THE HUNT", x, y + 1.3);
   }
   if (hunt.finished) {

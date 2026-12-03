@@ -17,3 +17,4 @@ Zones.app/
 
 # Mixamo characters and animations (Adobe terms: use in the project, but not shared as files)
 web/assets/people/
+web/.remote.json

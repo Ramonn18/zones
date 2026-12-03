@@ -16,12 +16,18 @@ const GLIDE_S = 0.25;    // how quickly drawings glide to where they're going (s
 
 // ---- Fitting the camera to the walls ---------------------------------------------------------
 const MIN_DOTS = 5;      // dots a wall needs found, to fit the camera to it
-// The dots the projector shows, one at a time, for the camera to find: nine on each wall.
+const INLIER = 6;       // cm: how close a dot must land to a candidate fit to count as agreeing with it
+const FOLD_GAP = 5;      // cm: how far apart the two walls' fits may put the fold
+// The dots the projector shows, one at a time, for the camera to find: nine on each wall, spread
+// out near its edges, and three on the fold itself, which both walls share. The fold's dots are
+// what make the two walls meet in the fit from any camera angle; without them each wall's fit
+// has to reach out to the corner on its own, and from a close or slanted camera they can miss.
 export function calibrationDots(c) {
-  const dots = [];
+  const dots = [], V = [0.1, 0.5, 0.9];
   for (const [wall, x0, w] of [["left", 0, c.left.width], ["right", c.left.width, c.right.width]]) {
-    for (const v of [0.18, 0.5, 0.82]) for (const u of [0.15, 0.5, 0.85]) dots.push({ wall, x: x0 + u * w, y: v * c.height });
+    for (const v of V) for (const u of [0.1, 0.5, 0.9]) dots.push({ wall, x: x0 + u * w, y: v * c.height });
   }
+  for (const v of V) dots.push({ wall: "fold", x: c.left.width, y: v * c.height });
   return dots;
 }
 
@@ -114,18 +120,39 @@ export function fitCamera(found, c) {
   let sum = 0, n = 0;
   const off = (H, p) => { const q = apply(H, p.cam); return Math.hypot(q.x - p.dot.x, q.y - p.dot.y); };
   for (const wall of ["left", "right"]) {
-    let pts = found.filter(f => f.dot.wall === wall);
-    const shown = calibrationDots(c).filter(d => d.wall === wall).length;
+    let pts = found.filter(f => f.dot.wall === wall || f.dot.wall === "fold");
+    const shown = calibrationDots(c).filter(d => d.wall === wall || d.wall === "fold").length;
     // Four dots always fit exactly, even wrong ones (three in a line): it takes five to be sure.
     if (pts.length < MIN_DOTS) return { failed: `the camera saw only ${pts.length} of the ${shown} dots on the ${c[wall].name.toLowerCase()}` };
-    fit[wall] = fitHomography(pts.map(p => p.cam), pts.map(p => p.dot));
-    // A dot found in the wrong place (a reflection, someone moving) pulls the fit: drop the worst while it's far off.
-    while (pts.length > MIN_DOTS) {
-      const worst = pts.reduce((a, p) => (off(fit[wall], p) > off(fit[wall], a) ? p : a));
-      if (off(fit[wall], worst) < 4) break;
-      pts = pts.filter(p => p !== worst);
-      fit[wall] = fitHomography(pts.map(p => p.cam), pts.map(p => p.dot));
+    // Dots found in the wrong place (a reflection: two glossy walls meeting at a corner throw a
+    // dot's light straight back to a camera by the projector, so it shows up at the fold; or
+    // someone moving) would pull the fit. Every four dots make a candidate fit; the one most other
+    // dots agree with (within INLIER cm) wins, and the fit is redone from those dots alone. Several
+    // bad dots can be thrown out this way, not just the worst one.
+    let best = pts;
+    if (pts.length > MIN_DOTS) {
+      let bestCount = 0, bestErr = Infinity;
+      const n = pts.length;
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) for (let k = j + 1; k < n; k++) for (let l = k + 1; l < n; l++) {
+        const four = [pts[i], pts[j], pts[k], pts[l]];
+        let Hc;
+        try { Hc = fitHomography(four.map(p => p.cam), four.map(p => p.dot)); } catch { continue; }
+        if (!Hc.every(Number.isFinite)) continue;
+        // Refined: refit from the dots that agree, and ask again who agrees, until it settles.
+        let agree = pts.filter(p => off(Hc, p) < INLIER);
+        for (let r = 0; r < 4 && agree.length >= 4; r++) {
+          const Hr = fitHomography(agree.map(p => p.cam), agree.map(p => p.dot)), again = pts.filter(p => off(Hr, p) < INLIER);
+          if (again.length <= agree.length) break;
+          agree = again; Hc = Hr;
+        }
+        const err = agree.reduce((s, p) => s + off(Hc, p), 0);
+        if (agree.length > bestCount || (agree.length === bestCount && err < bestErr)) { bestCount = agree.length; bestErr = err; best = agree; }
+      }
+      if (best.length < MIN_DOTS) return { failed: `the dots on the ${c[wall].name.toLowerCase()} don't agree with each other (reflections?)` };
     }
+    pts = best;
+    fit[wall] = fitHomography(pts.map(p => p.cam), pts.map(p => p.dot));
+    fit.dropped = (fit.dropped || 0) + found.filter(f => f.dot.wall === wall || f.dot.wall === "fold").length - pts.length;
     for (const p of pts) { sum += off(fit[wall], p) ** 2; n++; }
   }
   if (Math.sqrt(sum / n) > 6) return { failed: `the dots the camera found don't line up (off by ${Math.sqrt(sum / n).toFixed(0)} cm)` };
@@ -151,8 +178,49 @@ export function implausible(fit, c) {
     if (Math.abs(area / 2) < 0.01) return `the ${c[wall].name.toLowerCase()} came out too small to be right`;
     if (q.some(p => p.x < -0.5 || p.x > 1.5 || p.y < -0.5 || p.y > 1.5)) return `the ${c[wall].name.toLowerCase()} came out far outside the picture`;
   }
-  const gap = Math.max(...[0, H].map(y => Math.hypot(cam({ x: L - 0.01, y }).x - cam({ x: L + 0.01, y }).x, cam({ x: L - 0.01, y }).y - cam({ x: L + 0.01, y }).y)));
-  return gap > 0.03 ? "the two walls don't meet at the fold" : null;
+  // On the wall, in cm (so it reads the same from a near or far camera): where the left wall's fit
+  // puts the fold, taken through the right wall's fit, should land back on the fold.
+  const gap = Math.max(...[0, H / 2, H].map(y => { const q = apply(fit.right, cam({ x: L - 0.01, y })); return Math.hypot(q.x - L, q.y - y); }));
+  return gap > FOLD_GAP ? `the two walls don't meet at the fold (${gap.toFixed(0)} cm apart)` : null;
+}
+
+// ---- Has the camera moved since it was fitted? -------------------------------------------------
+// A fit holds a small picture of what the camera saw with the projector dark (its edges: the room,
+// the door, the corner), and later pictures are compared with it, shifted a little each way. If
+// the room lines up best shifted, the camera has moved (a bump, or put somewhere else).
+const LOOK = { w: 80, h: 45 };
+function edgesOf(frame) {
+  const { w, h, data } = frame, sx = w / LOOK.w, sy = h / LOOK.h, small = new Float32Array(LOOK.w * LOOK.h);
+  for (let y = 0; y < LOOK.h; y++) for (let x = 0; x < LOOK.w; x++) {
+    let s = 0, n = 0;
+    for (let k = Math.floor(y * sy); k < Math.floor((y + 1) * sy); k++) for (let j = Math.floor(x * sx); j < Math.floor((x + 1) * sx); j++) { s += data[k * w + j]; n++; }
+    small[y * LOOK.w + x] = s / (n || 1);
+  }
+  const e = new Uint8Array(LOOK.w * LOOK.h);
+  let max = 1;
+  const g = new Float32Array(e.length);
+  for (let y = 1; y < LOOK.h - 1; y++) for (let x = 1; x < LOOK.w - 1; x++) {
+    const i = y * LOOK.w + x, v = Math.abs(small[i + 1] - small[i - 1]) + Math.abs(small[i + LOOK.w] - small[i - LOOK.w]);
+    g[i] = v; if (v > max) max = v;
+  }
+  for (let i = 0; i < e.length; i++) e[i] = Math.round(Math.min(1, g[i] / max * 2) * 255);
+  return e;
+}
+// What to keep with a fit: the edges of a frame from grab() (as text, so it saves as JSON).
+export const lookOf = frame => btoa(String.fromCharCode(...edgesOf(frame)));
+// How far the camera seems to have moved since look was kept: { dx, dy } in % of the picture's
+// width and height (0, 0: it hasn't), and how much better that shift lines up than none (0..1).
+export function cameraShift(look, frame) {
+  const a = Uint8Array.from(atob(look), ch => ch.charCodeAt(0)), b = edgesOf(frame), S = 6;
+  const score = (dx, dy) => {
+    let s = 0, n = 0;
+    for (let y = S; y < LOOK.h - S; y++) for (let x = S; x < LOOK.w - S; x++) { const p = a[y * LOOK.w + x], q = b[(y + dy) * LOOK.w + x + dx]; s += p * q; n += p * p + q * q; }
+    return n ? 2 * s / n : 0; // 1: identical edges
+  };
+  let best = { dx: 0, dy: 0, s: score(0, 0) };
+  const still = best.s;
+  for (let dy = -S; dy <= S; dy++) for (let dx = -S; dx <= S; dx++) { const v = score(dx, dy); if (v > best.s) best = { dx, dy, s: v }; }
+  return { dx: best.dx / LOOK.w * 100, dy: best.dy / LOOK.h * 100, gain: best.s - still, match: still };
 }
 
 // Corner space (cm) to the camera's picture (0..1), through a fit.
@@ -299,11 +367,12 @@ export function isPointing(h) {
 // A point in the camera's picture (0..1) to where it lies on the walls (cm), or null.
 export function cameraToCorner(fit, c, q) {
   const L = c.left.width, R = c.right.width, H = c.height;
-  const a = apply(fit.left, q);
-  if (a.x >= 0 && a.x <= L && a.y >= -10 && a.y <= H + 10) return a;
-  const b = apply(fit.right, q);
-  if (b.x >= L && b.x <= L + R && b.y >= -10 && b.y <= H + 10) return b;
-  return null;
+  // Each wall's fit, with a few cm of give at the fold and the outer edges: right at the corner the
+  // two fits differ by a little, and a point there mustn't fall between them onto neither wall.
+  const T = 3, inY = p => p.y >= -10 && p.y <= H + 10, a = apply(fit.left, q), b = apply(fit.right, q);
+  const onLeft = inY(a) && a.x >= -T && a.x <= L + T, onRight = inY(b) && b.x >= L - T && b.x <= L + R + T;
+  const p = onLeft && (a.x <= L || !onRight) ? a : onRight ? b : null;
+  return p && { x: Math.min(L + R, Math.max(0, p.x)), y: p.y };
 }
 
 // Where a pointing hand aims: along its index finger (knuckle to tip, carried on past the tip).
@@ -366,6 +435,9 @@ export function createPointer() {
       if (t - lastSeen < HOLD_S) return last; // a missed frame or two: stay put
       reset(); return null;
     }
+    // Another hand took over (far from where the last one was): start its smoothing afresh, so
+    // the cursor jumps to it instead of sweeping across the wall and over the drawings between.
+    if (lastTip && dist(pt(hand, "indexTip"), lastTip) > 0.12) reset();
     const tip = pt(hand, "indexTip"), mcp = pt(hand, "indexMCP"), len = dist(mcp, tip) || 1e-3;
     lastTip = tip; lastSeen = t;
     // Smooth the finger in the camera's picture: its tip, and its direction.
