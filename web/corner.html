@@ -106,9 +106,23 @@
     </section>
     <section>
       <h2>3. The pirate hunt</h2>
-      <p class="hint">A chalk-line pirate mural across both walls, played like Where's Waldo. Point at the compass: a zone bursts open and a poster says who to find (say, the mermaid in a pirate hat), hidden among look-alikes. The right one turns into the next stop (ship, island, the Kraken, the treasure), draws the trail from the last stop and opens the next zone. The mouse also works as the hand: hold it on a drawing in the preview.</p>
+      <p class="hint">A chalk-line pirate mural across both walls, played like Where's Waldo. It opens with an introduction on the north wall and the scoreboard on the east wall. Then point at the compass: a zone bursts open and a poster says who to find (say, the mermaid in a pirate hat), hidden among look-alikes. The right one turns into the next stop (ship, island, the Kraken, the treasure), draws the trail from the last stop and opens the next zone. The clock runs from the compass to the treasure; then the players sign with their initials on the east wall. The mouse also works as the hand: hold it on a drawing in the preview.</p>
       <div class="row"><button id="huntBack" title="[">◀ Back</button><button id="huntPause" title="P">Pause</button><button id="huntSkip" title="]">Skip ▶</button><button id="restartHunt" title="R">Start the hunt over</button></div>
       <div class="status" id="huntStatus"></div>
+    </section>
+    <section>
+      <h2>Sound</h2>
+      <label>Song <input id="song" type="range" min="0" max="100" step="5"><span class="val" id="songVal"></span></label>
+      <label>Chimes <input id="chimes" type="range" min="0" max="100" step="5"><span class="val" id="chimesVal"></span></label>
+      <div class="row"><button id="tryRight">Hear the right one</button><button id="tryWrong">Hear the wrong one</button></div>
+      <p class="hint" style="margin-top:8px">The song plays in Pirate hunt: soft in the introduction and the initials, fuller in the hunt. Pause and Blackout fade it out.</p>
+      <div class="status" id="soundStatus"></div>
+    </section>
+    <section>
+      <h2>Scoreboard</h2>
+      <div style="max-height:240px;overflow-y:auto"><table class="keys" id="scoreList"></table></div>
+      <div class="status" id="scoreStatus"></div>
+      <div class="row" style="margin-top:6px"><button id="clearScores">Clear all times…</button></div>
     </section>
     <section>
       <h2>Setups</h2>
@@ -129,6 +143,7 @@
           <tr><td>Esc</td><td>Let go of the chosen pin</td></tr>
           <tr><td>⌘Z, ⇧⌘Z</td><td>Undo, redo the fit</td></tr>
           <tr><td>[ P ] R</td><td>Hunt: back, pause, skip, start over</td></tr>
+          <tr><td>A–Z, ⌫, Enter</td><td>Type and save the initials, when the hunt asks for them</td></tr>
           <tr><td>F</td><td>Full screen (in the projector window, in a browser)</td></tr>
         </table>
       </details>
@@ -145,7 +160,10 @@
 // what to show. window.corner is for poking at things from the console.
 import { createCornerProjection } from "./src/cornerProjection.js";
 import { PINS, defaultCorner, projToCorner } from "./src/corner.js";
-import { SCENES, muralObjects, pickables, clueOf, layoutFits, newHunt, updateHunt, reachNext, stepBack } from "./src/mural.js";
+import { SCENES, clueOf, layoutFits } from "./src/mural.js";
+import { newGame, updateGame, gamePickables, gameObjects, wantedId, typeKey, skipAhead, goBack, setPaused, elapsed } from "./src/game.js";
+import { createSound } from "./src/sound.js";
+import { loadScores, storeScores, withScore, formatTime } from "./src/scores.js";
 import { calibrationDots, brightness, findArea, findDot, fitCamera, implausible, cornerToCamera, lookOf, cameraShift, createPresence, makeWay, isPointing, createPointer } from "./src/people.js";
 import { ROOM1 } from "./src/room1.js";
 import { loadCornerState, saveCornerState, setupOf, applySetup, savedSetups, storeSetups } from "./src/cornerState.js";
@@ -156,7 +174,9 @@ const state = loadCornerState(), preview = $("preview"), projection = createCorn
 if (state.cameraFit && (state.cameraFit.error > 6 || implausible(state.cameraFit, state.corner))) state.cameraFit = null;
 const bc = new BroadcastChannel("zones-corner");
 let projSize = null, projSeen = 0, projFps = 0, dragging = -1;
-state.hunt = newHunt(state.corner);
+state.hunt = newGame(state.corner);
+state.scores = loadScores();
+const sound = createSound();
 let pointer = null; // where the "hand" touches the corner (cm); for now, the mouse on the preview
 let huntPaused = false;
 
@@ -181,6 +201,12 @@ function showOutput() {
   $("soft").value = state.output.soft;
   $("softVal").textContent = state.output.soft ? `${state.output.soft} cm` : "off";
   $("pattern").value = state.output.pattern;
+  $("chimes").value = Math.round(state.output.chimes * 100);
+  $("chimesVal").textContent = state.output.chimes ? `${Math.round(state.output.chimes * 100)}%` : "off";
+  sound.volume = state.output.chimes;
+  $("song").value = Math.round(state.output.song * 100);
+  $("songVal").textContent = state.output.song ? `${Math.round(state.output.song * 100)}%` : "off";
+  sound.songVolume = state.output.song;
 }
 // The chosen pin, in the projector's pixels.
 function showPin() {
@@ -232,6 +258,10 @@ for (const [id, set] of [["leftW", v => state.corner.left.width = v], ["rightW",
 // ---- Output ----------------------------------------------------------------------------------
 $("brightness").addEventListener("input", e => { state.output.brightness = +e.target.value / 100; showOutput(); publish(); });
 $("soft").addEventListener("input", e => { state.output.soft = +e.target.value; showOutput(); publish(); });
+$("chimes").addEventListener("input", e => { state.output.chimes = +e.target.value / 100; showOutput(); publish(); });
+$("song").addEventListener("input", e => { state.output.song = +e.target.value / 100; showOutput(); publish(); });
+$("tryRight").addEventListener("click", () => sound.play("right"));
+$("tryWrong").addEventListener("click", () => sound.play("wrong"));
 $("pattern").addEventListener("change", e => { state.output.pattern = e.target.value; setMode("frame"); });
 
 // Dragging and nudging the pins.
@@ -255,14 +285,36 @@ preview.addEventListener("pointermove", e => {
 preview.addEventListener("pointerup", () => { dragging = -1; });
 preview.addEventListener("pointerleave", () => { pointer = null; });
 // ---- Running the hunt by hand ----------------------------------------------------------------
-const restartHunt = () => { state.hunt = newHunt(state.corner); }; // a fresh layout, too
-const huntBack = () => stepBack(state.hunt);
-const huntSkip = () => reachNext(state.hunt, Date.now());
+const restartHunt = () => { state.hunt = newGame(state.corner); }; // from the intro, with a fresh layout
+const huntBack = () => goBack(state.hunt, Date.now());
+const huntSkip = () => skipAhead(state.hunt, Date.now(), saveScore);
 const huntPause = () => { huntPaused = !huntPaused; $("huntPause").classList.toggle("on", huntPaused); $("huntPause").textContent = huntPaused ? "Paused" : "Pause"; };
 $("restartHunt").addEventListener("click", restartHunt);
 $("huntBack").addEventListener("click", huntBack);
 $("huntSkip").addEventListener("click", huntSkip);
 $("huntPause").addEventListener("click", huntPause);
+
+// ---- The scoreboard --------------------------------------------------------------------------
+function setScores(scores) { state.scores = scores; storeScores(scores); showScores(); publish(); }
+function saveScore(score) {
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  setScores(withScore(state.scores, { id, at: new Date().toISOString(), ...score }));
+  return id;
+}
+function showScores() {
+  const list = $("scoreList");
+  list.innerHTML = "";
+  state.scores.forEach((s, i) => {
+    const row = list.insertRow(), remove = Object.assign(document.createElement("button"), { textContent: "Remove", title: `Take ${s.initials} off the scoreboard` });
+    row.insertCell().textContent = `${i + 1}. ${s.initials}`;
+    row.insertCell().textContent = formatTime(s.ms, true) + (s.skipped ? " · skipped a stop" : "");
+    row.insertCell().append(remove);
+    remove.addEventListener("click", () => setScores(state.scores.filter(o => o.id !== s.id)));
+  });
+  $("scoreStatus").textContent = state.scores.length ? "" : "No times yet";
+  $("clearScores").disabled = !state.scores.length;
+}
+$("clearScores").addEventListener("click", () => { if (confirm(`Clear all ${state.scores.length} times from the scoreboard? This can't be undone.`)) setScores([]); });
 
 // ---- Keyboard --------------------------------------------------------------------------------
 window.addEventListener("keydown", e => {
@@ -270,6 +322,10 @@ window.addEventListener("keydown", e => {
   const cmd = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
   if (cmd && key === "z") { e.preventDefault(); return undo(!e.shiftKey); }
   if (cmd || e.altKey) return; // leave the app's and browser's own shortcuts alone
+  if (state.mode === "play" && state.hunt.phase === "initials") { // the keyboard types initials, too
+    const typed = /^[a-z]$/.test(key) ? key.toUpperCase() : { backspace: "DEL", enter: "OK" }[key];
+    if (typed) { e.preventDefault(); return typeKey(state.hunt, typed, Date.now(), saveScore); }
+  }
   const mode = { 1: "frame", 2: "fit", 3: "play", 4: "off" }[e.key];
   if (mode) return setMode(mode);
   const act = { b: toggleBlackout, p: huntPause, "[": huntBack, "]": huntSkip, r: restartHunt }[key];
@@ -628,10 +684,14 @@ $("pointBtn").addEventListener("click", () => {
 // corrected bit by bit by how far the cursor is off, the way a player watches the crosshair.
 let simAim = null, simAimFor = null;
 function simTarget() {
-  const id = SCENES[state.hunt.step]?.id, p = pickables(state.hunt, moves, Date.now()).find(q => q.id === id);
+  const id = wantedId(state.hunt), p = gamePickables(state.hunt, moves, Date.now()).find(q => q.id === id);
   if (!p) return null;
   if (simAimFor !== id) { simAim = { x: p.x, y: p.y }; simAimFor = id; }
   if (aim?.cursor && state.output.pointing !== "aim") { simAim.x += (p.x - aim.cursor.x) * 0.12; simAim.y += (p.y - aim.cursor.y) * 0.12; }
+  else if (!aim) { // no cursor (say, the finger points straight away from the camera): move the hand around, as a player would
+    const a = performance.now() / 500;
+    simAim = { x: p.x + Math.cos(a) * 8, y: p.y + Math.sin(a) * 8 };
+  }
   return { target: sim.toRoom(state.corner, p), aimAt: sim.toRoom(state.corner, state.output.pointing === "aim" ? p : simAim) };
 }
 
@@ -651,11 +711,11 @@ function people(dt) {
   const fresh = state.cameraFit && !state.cameraFit.failed;
   const field = mask && fresh && state.output.makeWay && state.mode === "play" && !state.calib ? presence.update(mask, state.cameraFit, state.corner, dt) : null;
   if (movesFor !== state.hunt.layout?.seed) { moves = {}; movesFor = state.hunt.layout?.seed; } // a new hunt: its drawings start at home
-  moves = makeWay(muralObjects(state.hunt), field, state.corner, moves, dt, aim?.cursor ? { ...aim.cursor, r: 20 } : null); // (aim: last frame's)
+  moves = makeWay(gameObjects(state.hunt), field, state.corner, moves, dt, aim?.cursor ? { ...aim.cursor, r: 20 } : null); // (aim: last frame's)
   // A hand pointing with its index finger: where it aims, and the scene it points at.
   const hands = seenHands && performance.now() - seenHands.at < 400 ? seenHands.hands : [];
   const playing = fresh && state.mode === "play" && !state.calib, pointing = playing && hands.find(isPointing);
-  aim = playing ? steadyPointer({ hands, fit: state.cameraFit, c: state.corner, t: performance.now() / 1000, mode: state.output.pointing, picks: pickables(state.hunt, moves, Date.now()) }) : null;
+  aim = playing ? steadyPointer({ hands, fit: state.cameraFit, c: state.corner, t: performance.now() / 1000, mode: state.output.pointing, picks: gamePickables(state.hunt, moves, Date.now()) }) : null;
   state.crowd = { cols: field?.cols, rows: field?.rows, cell: field?.cell, shield: field?.shield, moves, aim, clearAround: aim?.cursor ? { ...aim.cursor, r: 16 } : null };
   handsStatus = !hands.length ? "No hands seen" : `${hands.length} hand${hands.length > 1 ? "s" : ""} seen` +
     (pointing || aim ? (aim?.scene ? ` · pointing at ${aim.scene.startsWith("decoy:") ? "a look-alike" : `the ${aim.scene}`}` : " · pointing") : " · not pointing");
@@ -711,17 +771,26 @@ if (IN_APP) setInterval(async () => {
   }
 }, 700);
 
+// Where the game is, in words.
+function huntSays() {
+  const h = state.hunt, next = SCENES[h.step], time = formatTime(elapsed(h, Date.now()), !!h.finished);
+  if (h.phase === "intro") return `Introduction, page ${h.page + 1} of 3 · scoreboard showing`;
+  if (h.phase === "initials") return `Treasure found in ${time} · initials: ${h.letters || "none yet"} (you can type them here: Enter saves)`;
+  if (h.finished) return `Treasure found in ${time}!`;
+  return (clueOf(h) ? `Find ${clueOf(h)} (hides the ${next.id})` : `Next: ${next.name.toLowerCase()} (${next.id})`) + ` · step ${h.step + 1} of ${SCENES.length} · ${time}`;
+}
+
 function frame() {
   const now = performance.now(), dt = Math.min(0.1, (now - lastTick) / 1000);
   lastTick = now;
   const mask = people(dt);
+  sound.music(state.mode === "play" && !huntPaused && !state.blackout && !state.calib ? state.hunt.phase : null);
   if (state.mode === "play") {
-    if (!layoutFits(state.hunt.layout, state.corner)) { state.hunt = newHunt(state.corner); moves = {}; } // the walls changed size
-    if (!huntPaused) updateHunt(state.hunt, simTouch || pointer || aim?.cursor || (aim?.scene ? aim.to : null), Date.now(), moves);
+    if (!layoutFits(state.hunt.layout, state.corner)) { state.hunt = newGame(state.corner); moves = {}; } // the walls changed size
+    setPaused(state.hunt, huntPaused, Date.now());
+    if (!huntPaused) updateGame(state.hunt, simTouch || pointer || aim?.cursor || (aim?.scene ? aim.to : null), Date.now(), moves, saveScore, sound.play);
     bc.postMessage({ type: "hunt", hunt: state.hunt, crowd: state.crowd });
-    const next = SCENES[state.hunt.step];
-    $("huntStatus").textContent = (huntPaused ? "Paused (touches are ignored) · " : "") +
-      (state.hunt.finished ? "Treasure found! Starting over soon." : (clueOf(state.hunt) ? `Find ${clueOf(state.hunt)} (hides the ${next.id})` : `Next: ${next.name.toLowerCase()} (${next.id})`) + ` · step ${state.hunt.step + 1} of ${SCENES.length}`);
+    $("huntStatus").textContent = (huntPaused ? "Paused (touches are ignored, the clock is stopped) · " : "") + huntSays();
   }
   // The preview and the camera view are drawn 15 times a second (the projector window draws the
   // real picture); hands, people and the hunt above still update every frame.
@@ -736,6 +805,7 @@ function frame() {
     $("simStatus").className = `status ${off < 0.002 ? "ok" : ""}`;
   }
   drawCamera(mask);
+  $("soundStatus").textContent = sound.on ? sound.songError : "Click anywhere on this page once to turn the sound on";
   const alive = projSize && performance.now() - projSeen < 2500;
   const which = window.zonesApp?.projector && window.zonesApp.projector !== "none" ? ` on ${window.zonesApp.projector}` : "";
   $("projStatus").textContent = alive ? `Projector window connected${which} · ${projSize.w} × ${projSize.h}${projFps ? ` · ${projFps} fps` : ""}` : "Projector window not open";
@@ -744,6 +814,7 @@ function frame() {
 }
 showSizes();
 showOutput();
+showScores();
 showUndo();
 showFit();
 showMakeWay();

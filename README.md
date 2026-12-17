@@ -22,6 +22,14 @@ How it works: the six pins are just enough to work out the projector as a lens l
 
 **Step 2, the experience: a pirate hunt on a chalk-line mural** (the **Pirate hunt** button). In the style of a white-line doodle mural on a black wall, the corner shows a pirate world: a compass, a ship, an island, the Kraken and a treasure chest, among small doodles (clouds, stars, anchor, telescope, lighthouse, parrot, mermaid, waves). Black is no light, so only the drawings shine. Touch the compass, and a dotted trail draws itself to the next scene: ship, island, the Kraken, then the treasure. Each scene celebrates when it's reached. Until hands are tracked, the mouse is the hand: hold it on a scene in the preview.
 
+The game has a beginning and an end around the hunt (`web/src/game.js`):
+- **Introduction** (north wall): three pages that teach by doing. Point at the map and hold to begin; find the mermaid in a pirate hat in a practice round; then see the trail and the clock. Returning players can point at **Skip**.
+- **Scoreboard** (east wall, during the introduction): the eight fastest times. A crew's new time is marked, even when it's below the top eight.
+- **Clock** (north wall, top left): runs from the compass to the treasure, and stops while the hunt is paused.
+- **Song**: "A sailor's chant" by [Thimras](https://opengameart.org/content/a-sailors-chant) (CC0), looping: soft in the introduction and the initials, fuller in the hunt, and faded out by Pause and Blackout. It dips under each chime.
+- **Chimes** (`web/src/sound.js`): a rising ship's bell for the right pirate, two low knocks for a look-alike, in the practice round and the hunt. The corner page plays them, through the Mac's sound output, after one click anywhere on it; its **Sound** section sets how loud.
+- **Initials** (east wall, after the treasure): point at three letters, then OK. They can also be typed on the corner page. Times are kept in the browser (Zones.app keeps its own); the corner page's **Scoreboard** section removes one or clears them all, and marks hunts where a stop was skipped.
+
 **Step 3: people in front of the corner.** The mural never shines on a person: wherever someone stands between the projector and the walls, that part of the picture goes dark. Its drawings slide out of the way and gather around the person's outline, and when the person leaves, they drift back home. How it works:
 - **Calibrate the camera to the walls** (in **People**): with everyone out of the picture, the projector flashes 12 dots, one at a time. The camera finds each one, which fits the camera's picture to corner space for each wall.
 - **The person's outline:** Zones.app runs Apple Vision's person segmentation (built into macOS) on every camera frame and sends a small mask with each frame.
@@ -40,7 +48,7 @@ How it works: the six pins are just enough to work out the projector as a lens l
 
 **Working without the projector: the simulated room.** **Simulate the room** on the corner page (or `corner.html?sim`) opens Room 1 in 3D. The projector sits on its box in the southwest corner and shines the real projector picture into the northeast corner. The iPhone is on top of it, and a **Room view** shows a player's eyes. Click and hold on the wall in the Room view to touch it, as a hand would; the hunt reacts. The **Camera** panel shows what the iPhone would see. **Fit pins to the simulated corner** works out the exact six pins from the room's geometry. With them, every point lands exactly where the projector puts it, and the status shows how far off any other pins are. The setup's measurements are estimates in `web/src/room1.js`: the projector's position, aim and throw ratio, and how high the projected area starts.
 
-The illustrations come from libraries, drawn hand-sketched and gently wobbling with [Rough.js](https://roughjs.com) (MIT): [Oreo Doodle Icons](https://github.com/oreo-design/doodle-icons) (MIT), [Tabler Icons](https://tabler.io/icons) (MIT) and [OpenMoji](https://openmoji.org) line art (CC BY-SA 4.0) for the Kraken. They're in `web/vendor/art` and `web/vendor/rough`, each with its license.
+The illustrations come from libraries, drawn hand-sketched and gently wobbling with [Rough.js](https://roughjs.com) (MIT): [Oreo Doodle Icons](https://github.com/oreo-design/doodle-icons) (MIT), [Tabler Icons](https://tabler.io/icons) (MIT) and [OpenMoji](https://openmoji.org) line art (CC BY-SA 4.0) for the Kraken. They're in `web/vendor/art` and `web/vendor/rough`, each with its license. The titles on the walls are set in [Skulls and Crossbones](https://www.fontspace.com/skulls-and-crossbones-font-f40791) (freeware, non-commercial use only), in `web/vendor/fonts`.
 
 Next: link the camera to the picture, track hands and bodies (MediaPipe, in the browser) against zones on the walls, and the pirate content.
 
@@ -112,6 +120,7 @@ The markers are **ArUco** markers (4×4), read with [js-aruco2](https://github.c
 | `web/corner.html`, `web/corner-projector.html` | The corner: fitting the projector's picture to two walls, and the projector's window |
 | `web/src/cornerSim.js` | The simulated room for the corner: projector light, the iPhone, a player's view, touching the walls |
 | `web/src/people.js` | People in front of the corner: fitting the camera to the walls, where people are, and moving the drawings out of their way |
+| `web/src/game.js`, `web/src/scores.js` | The game around the hunt: introduction, scoreboard, clock and initials; and the saved times |
 | `web/src/mural.js`, `web/src/art.js` | The pirate mural and its hunt, and drawing the library art hand-sketched |
 | `web/src/corner.js`, `web/src/cornerProjection.js`, `web/src/cornerState.js` | The corner's geometry (the projector as a lens), drawing it, and its saved setup |
 

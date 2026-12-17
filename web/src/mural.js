@@ -16,21 +16,22 @@
 // the treasure.
 import { defaultCorner } from "./corner.js";
 
-const DWELL = 800;        // ms a hand has to stay on a scene to reach it
+export const DWELL = 800; // ms a hand has to stay on a scene to reach it
 const TRAIL_MS = 1600;    // how long a trail takes to draw itself
 const MOMENT_MS = 4000;   // how long a scene celebrates being reached
-const FINALE_MS = 9000;   // the treasure's celebration, before the hunt starts over
 const BURST = 75;         // cm a second: how fast a zone's burst front spreads
 const POP_MS = 450;       // how long a drawing takes to pop in once the front reaches it
 const SPACING = 15;       // cm between the scenery's drawings
 const START_R = 30;       // cm: at first, only this close around the compass shows
 const PICK_R = 6;         // cm: how close counts as touching a hidden character, at least
-const NOPE_MS = 700;
-const LET_GO_MS = 300;    // ms without any pointer before what's held is let go      // how long a look-alike shakes when it's picked
+export const NOPE_MS = 700; // how long a look-alike shakes when it's picked
+const LET_GO_MS = 300;    // ms without any pointer before what's held is let go
 const CLUE = { w: 34, h: 21 }; // the "find" poster's size (cm)
 const CLUE_WAIT = 900;    // ms after its zone starts opening that the poster shows
 const DECOYS = { same: 4, elsewhere: 2, sameAccessory: 2 }; // look-alikes per hidden character
-const INK = "#f4f1ea";
+export const INK = "#f4f1ea";
+// Where the clock goes (game.js), at the north wall's top left (cm): nothing else is laid out there.
+export const TIMER = { x: 16, y: 8.5, w: 24, h: 10 };
 
 // The hunt's stops, in order. size: how big it's drawn (cm); r: how close counts as touching it.
 export const SCENES = [
@@ -86,6 +87,8 @@ function random(seed) {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+// Whether two boxes ({ x, y: center, w, h }) overlap, or come within pad of it.
+const overlap = (a, b, pad = 0) => Math.abs(a.x - b.x) < (a.w + b.w) / 2 + pad && Math.abs(a.y - b.y) < (a.h + b.h) / 2 + pad;
 
 // The part of the walls nearest to scene i (a Voronoi cell): the walls' rectangle, cut by the
 // halfway line to every other scene. A polygon, [{x, y}].
@@ -115,7 +118,8 @@ export function makeLayout(c, seed = Math.floor(Math.random() * 2 ** 31)) {
   const scenes = [];
   SCENES.forEach((stop, i) => {
     const half = stop.size * 0.6, labelRoom = stop.size * 0.62 + 8; // its label hangs below it
-    const fits = (x, y) => x > half + 3 && x < W - half - 3 && y > half + (i === 0 ? 9 : 3) && y < H - labelRoom && offFold(x, half);
+    const fits = (x, y) => x > half + 3 && x < W - half - 3 && y > half + (i === 0 ? 9 : 3) && y < H - labelRoom && offFold(x, half)
+      && !overlap({ x, y, w: stop.size * 1.2, h: stop.size * 1.2 }, TIMER, 3) && !(i === 0 && overlap(startWordsAt({ ...stop, x, y }, L, W), TIMER, 1));
     let best = null, bestScore = -Infinity;
     for (let k = 0; k < 600; k++) {
       const p = { x: rand() * W, y: rand() * H };
@@ -158,8 +162,8 @@ export function makeLayout(c, seed = Math.floor(Math.random() * 2 ** 31)) {
     const spots = [[reach + CLUE.w / 2, 0], [-reach - CLUE.w / 2, 0], [0, reach + 6 + CLUE.h / 2], [0, -reach - CLUE.h / 2]]
       .map(([dx, dy]) => ({ x: prev.x + dx, y: prev.y + dy, ...CLUE }));
     const inside = r => r.x - r.w / 2 > 1 && r.x + r.w / 2 < W - 1 && r.y - r.h / 2 > 1 && r.y + r.h / 2 < H - 1;
-    const good = r => inside(r) && (r.x + r.w / 2 < L - 1 || r.x - r.w / 2 > L + 1) && scenes.every((s, j) => j === i - 1 || !inRect(s, r, 8));
-    const r = spots.find(good) || spots.find(inside) || spots[0];
+    const good = r => inside(r) && !overlap(r, TIMER, 1) && (r.x + r.w / 2 < L - 1 || r.x - r.w / 2 > L + 1) && scenes.every((s, j) => j === i - 1 || !inRect(s, r, 8));
+    const r = spots.find(good) || spots.find(r => inside(r) && !overlap(r, TIMER)) || spots.find(inside) || spots[0];
     r.x = Math.min(W - r.w / 2 - 1, Math.max(r.w / 2 + 1, r.x)); r.y = Math.min(H - r.h / 2 - 1, Math.max(r.h / 2 + 1, r.y));
     return r;
   });
@@ -172,6 +176,7 @@ export function makeLayout(c, seed = Math.floor(Math.random() * 2 ** 31)) {
     if (p.x < half + 2 || p.x > W - half - 2 || p.y < half + 2 || p.y > H - half - 2 || !offFold(p.x, half * 0.6)) return false;
     if (dist(p, scenes[0]) < scenes[0].size * 0.7 + half + 3 || dist(p, { x: scenes[0].x, y: scenes[0].y + scenes[0].size * 0.62 + 4 }) < 10 + half) return false;
     if (inRect(p, words, half + 1)) return false; // the compass's instructions
+    if (inRect(p, TIMER, half + 1)) return false;
     if (clues.some(r => r && inRect(p, r, half + 1.5))) return false;
     return !scenery.some(o => dist(p, o) < SPACING * (0.6 + 0.4 * rand()) + (o.size + size) * 0.25);
   };
@@ -233,7 +238,7 @@ export const newHunt = (c = defaultCorner(), now = Date.now()) =>
 // Every drawing, with its home and how much room it takes (r, cm), for making way for people
 // (people.js). A drawing's move is moves[key] = [dx, dy] (cm).
 export const muralObjects = hunt => !hunt?.layout ? [] : [
-  ...hunt.layout.scenes.map(s => ({ key: `scene:${s.id}`, x: s.x, y: s.y + 2, r: s.size * 0.65 })), // its label hangs below
+  ...hunt.layout.scenes.map(s => ({ key: `scene:${s.id}`, x: s.x, y: s.y + 2, r: s.size * 0.65, edge: 13 })), // its label hangs below; near the outer edges it's hard to point at
   ...hunt.layout.scenery.flatMap((o, i) => o.role === "target" ? [] : [{ key: `scenery:${i}`, x: o.x, y: o.y, r: o.size * 0.6 }]),
 ];
 const moved = (moves, key) => moves?.[key] || [0, 0];
@@ -266,12 +271,11 @@ export function clueOf(hunt) {
   return h && !hunt.finished ? `the ${CHARACTERS[h.base].name} ${ACCESSORIES[h.acc].words}` : null;
 }
 
-// pointer: where a hand (for now, the mouse) touches the corner (cm), or null. moves: where the
-// drawings have moved to, making way for people. Holding on the right one reaches the next stop;
-// holding on a look-alike makes it shake (hunt.nope).
-export function updateHunt(hunt, pointer, now, moves) {
-  if (hunt.finished && now - hunt.finished > FINALE_MS) Object.assign(hunt, newHunt(hunt.layout.corner, now));
-  const picks = pickables(hunt, moves, now), held = hunt.hover && picks.find(p => p.id === hunt.hover);
+// Holding: what the pointer stays on, of picks ([{ id, x, y, r }]). pointer: where a hand (or the
+// mouse) touches the corner (cm), or null. Returns the id of what's been held long enough, or null.
+// hunt.hover and hunt.hoverSince say what's being held, for its ring.
+export function hold(hunt, picks, pointer, now) {
+  const held = hunt.hover && picks.find(p => p.id === hunt.hover);
   let over = pointer && picks
     .filter(s => dist(pointer, s) < s.r)
     .sort((a, b) => dist(pointer, a) - dist(pointer, b))[0];
@@ -279,14 +283,16 @@ export function updateHunt(hunt, pointer, now, moves) {
   // pointer is within half again its reach, and through a moment without any pointer at all.
   if (held && pointer && dist(pointer, held) < held.r * 1.5 && (!over || dist(pointer, over) > dist(pointer, held) * 0.6)) over = held;
   if (held && !pointer && now - (hunt.pointerSeen || 0) < LET_GO_MS) over = held;
-  if (pointer) hunt.pointerSeen = now;
   if ((over?.id || null) !== hunt.hover) { hunt.hover = over?.id || null; hunt.hoverSince = now; }
-  const target = SCENES[hunt.step];
-  if (hunt.hover && now - hunt.hoverSince > DWELL) {
-    if (target && hunt.hover === target.id) reachNext(hunt, now);
-    else if (hunt.hover.startsWith("decoy:")) { hunt.nope = { id: hunt.hover, at: now }; hunt.hoverSince = now + NOPE_MS; } // wait before it can shake again
-  }
-  return hunt;
+  return hunt.hover && now - hunt.hoverSince > DWELL ? hunt.hover : null;
+}
+
+// What holding on something in the hunt does (id: from hold): the right one reaches the next stop;
+// a look-alike shakes (hunt.nope).
+export function huntHeld(hunt, id, now) {
+  if (!id) return;
+  if (id === SCENES[hunt.step]?.id) reachNext(hunt, now);
+  else if (id.startsWith("decoy:")) { hunt.nope = { id, at: now }; hunt.hoverSince = now + NOPE_MS; } // wait before it can shake again
 }
 
 // The next scene is reached (by a touch, or skipped to from the corner page).
@@ -309,6 +315,22 @@ export function stepBack(hunt) {
 }
 
 // ---- Drawing ---------------------------------------------------------------------------------
+// The titles' font: Skulls and Crossbones (vendor/fonts; freeware, non-commercial). Until it's
+// loaded, or if it can't be, titles show in the system's font. It has no V, and its X is crossbones.
+const TITLE_FONT = "Skulls and Crossbones";
+if (typeof FontFace !== "undefined") {
+  new FontFace(TITLE_FONT, `url(${new URL("../vendor/fonts/Skullsandcrossbones-RppKM.ttf", import.meta.url)})`).load()
+    .then(face => document.fonts.add(face)).catch(err => console.error("The titles' font didn't load:", err));
+}
+// A title, centered on x. Word by word: an R's long tail at the end of a word counts in its width,
+// which would leave a hole before the next word and push the title off center.
+export function title(ctx, text, x, y, size) {
+  ctx.font = `${size}px "${TITLE_FONT}", system-ui`; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillStyle = INK;
+  const words = text.split(" ").map(word => ({ word, w: ctx.measureText(word).width - (word.endsWith("R") ? size * 0.35 : 0) })), gap = size * 0.36;
+  let at = x - (words.reduce((sum, o) => sum + o.w, 0) + gap * (words.length - 1)) / 2;
+  for (const { word, w } of words) { ctx.fillText(word, at, y); at += w + gap; }
+}
+
 // A word in a doubled sketchy oval, like the mural's labels. glow: 0..1, how far a touch has filled it.
 function label(ctx, artist, text, x, y, size, now, glow = 0) {
   ctx.font = `800 ${size}px system-ui`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
@@ -321,7 +343,7 @@ function label(ctx, artist, text, x, y, size, now, glow = 0) {
 }
 
 // A dotted trail from one scene to the next, drawn up to `progress` (0..1).
-function trail(ctx, a, b, progress) {
+export function trail(ctx, a, b, progress) {
   const mid = { x: (a.x + b.x) / 2 + (b.y - a.y) * 0.25, y: (a.y + b.y) / 2 - (b.x - a.x) * 0.15 };
   const n = Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 2.4); // a dot every 2.4 cm or so
   const at = s => ({ x: (1 - s) ** 2 * a.x + 2 * (1 - s) * s * mid.x + s * s * b.x, y: (1 - s) ** 2 * a.y + 2 * (1 - s) * s * mid.y + s * s * b.y });
@@ -333,7 +355,7 @@ function trail(ctx, a, b, progress) {
 // What the hand is doing: along-the-finger mode draws a dotted chalk line along the finger; shadow
 // mode, a small chalk cursor where the fingertip's shadow is. Whatever's held gets a ring that
 // fills up while it's held, so players see their pick coming.
-function pointerMarks(ctx, artist, hunt, aim, picks, now) {
+export function pointerMarks(ctx, artist, hunt, aim, picks, now) {
   ctx.fillStyle = INK; ctx.strokeStyle = INK;
   if (aim?.from && aim?.to) {
     const n = Math.max(1, Math.round(Math.hypot(aim.to.x - aim.from.x, aim.to.y - aim.from.y) / 2.4)), crawl = (now / 400) % 1;
@@ -367,7 +389,7 @@ export function drawCharacter(artist, base, acc, x, y, size, opts = {}) {
 }
 
 // The "find" poster: a sketchy frame with the hidden character drawn big and its description.
-function poster(ctx, artist, r, h, now, show) {
+export function poster(ctx, artist, r, h, now, show) {
   const ch = CHARACTERS[h.base], k = easePop(show);
   if (!k) return;
   ctx.save();
@@ -377,7 +399,7 @@ function poster(ctx, artist, r, h, now, show) {
   artist.rect(-r.w / 2 + 0.5, -r.h / 2 + 0.5, r.w - 1, r.h - 1, { seed, roughness: 1.2, strokeWidth: 0.4 });
   ctx.font = "800 2.6px system-ui"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = INK;
   ctx.fillText("F I N D", 0, -r.h / 2 + 3);
-  drawCharacter(artist, h.base, h.acc, 0, -0.5, Math.min(11, r.h * 0.5), { seed: 80, now, line: 0.45 });
+  drawCharacter(artist, h.base, h.acc, 0, 0.4, Math.min(9, r.h * 0.43), { seed: 80, now, line: 0.45 });
   ctx.font = "700 1.9px system-ui";
   ctx.fillText(`THE ${ch.name.toUpperCase()}`, 0, r.h / 2 - 5);
   ctx.fillText(ACCESSORIES[h.acc].words.toUpperCase(), 0, r.h / 2 - 2.6);
@@ -467,22 +489,24 @@ export function drawMural(ctx, artist, c, px, hunt, now, moves, aim) {
   const h = layout.hidden[hunt.step], o = h && !hunt.finished && opening(hunt, hunt.step);
   if (o) poster(ctx, artist, layout.clues[hunt.step], h, now, Math.min(1, Math.max(0, now - o.at - CLUE_WAIT) / POP_MS));
   layout.scenes.forEach((_, i) => burst(ctx, artist, hunt, i, now, W, c.height)); // over everything, posters too
-  pointerMarks(ctx, artist, hunt, aim, pickables(hunt, moves, now), now);
+  if (hunt.phase !== "initials") pointerMarks(ctx, artist, hunt, aim, pickables(hunt, moves, now), now);
   if (hunt.step === 0 && compass && popOf(hunt, 0, compass, now) >= 1) {
     ctx.font = "700 2px system-ui"; ctx.textAlign = "center"; ctx.fillStyle = INK;
     const { x, y, w, h } = startWordsAt(compass, c.left.width, W);
     ctx.fillStyle = "#000"; ctx.fillRect(x - w / 2, y - h / 2, w, h); ctx.fillStyle = INK; // floaters pass behind the words
-    ctx.fillText("POINT AT THE COMPASS", x, y - 1.3); ctx.fillText("TO START THE HUNT", x, y + 1.3);
-  }
-  if (hunt.finished) {
-    const f = (now - hunt.finished) / 1000;
-    for (let k = 0; k < 14; k++) {
-      const a = k / 14 * Math.PI * 2 + f * 0.4, d = 14 + f * 5;
-      artist.draw(k % 2 ? "star" : "coins", W / 2 + Math.cos(a) * d * 1.6, c.height / 2 + Math.sin(a) * d * 0.8, 5, { seed: k, now, line: 0.35 });
-    }
-    artist.draw("crown", W / 2, c.height / 2 - 12, 14, { seed: 9, now, line: 0.5 });
-    ctx.fillStyle = "#000"; ctx.fillRect(W / 2 - 34, c.height / 2 - 2, 68, 12); // keep the words clear of the trails
-    label(ctx, artist, "YOU FOUND THE TREASURE", W / 2, c.height / 2 + 4, 3.2, now, 1);
+    ctx.fillText("POINT AT THE COMPASS", x, y - 1.3); ctx.fillText("TO START THE CLOCK", x, y + 1.3);
   }
   ctx.restore();
+}
+
+// The treasure's celebration, across both walls. ctx: in cm.
+export function drawFinale(ctx, artist, c, hunt, now) {
+  const W = c.left.width + c.right.width, f = (now - hunt.finished) / 1000;
+  for (let k = 0; k < 14; k++) {
+    const a = k / 14 * Math.PI * 2 + f * 0.4, d = 14 + f * 5;
+    artist.draw(k % 2 ? "star" : "coins", W / 2 + Math.cos(a) * d * 1.6, c.height / 2 + Math.sin(a) * d * 0.8, 5, { seed: k, now, line: 0.35 });
+  }
+  artist.draw("crown", W / 2, c.height / 2 - 12, 14, { seed: 9, now, line: 0.5 });
+  ctx.fillStyle = "#000"; ctx.fillRect(W / 2 - 48, c.height / 2 - 2, 96, 13); // keep the words clear of the trails
+  title(ctx, "YOU FOUND THE TREASURE", W / 2, c.height / 2 + 4, 6.5);
 }

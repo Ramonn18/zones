@@ -304,7 +304,8 @@ export function makeWay(objects, field, c, moves, dt, hold = null) {
     const q = Math.floor(gx), r = Math.floor(gy), fx = gx - q, fy = gy - r, s = field.sdf, i = r * field.cols + q;
     return (s[i] * (1 - fx) + s[i + 1] * fx) * (1 - fy) + (s[i + field.cols] * (1 - fx) + s[i + field.cols + 1] * fx) * fy;
   };
-  const clamp = (p, o) => ({ x: Math.min(W - o.r * 0.5, Math.max(o.r * 0.5, p.x)), y: Math.min(H - o.r * 0.5, Math.max(o.r * 0.5, p.y)) });
+  // On the walls, at least half its size in; or further, when it says so (edge, cm).
+  const clamp = (p, o) => { const m = Math.max(o.r * 0.5, o.edge || 0); return { x: Math.min(W - m, Math.max(m, p.x)), y: Math.min(H - m, Math.max(m, p.y)) }; };
   // Out of a person: step along the distance's slope until far enough from their outline.
   const pushOut = (p, o) => {
     const need = o.r + CLEAR;
@@ -365,14 +366,16 @@ export function isPointing(h) {
 }
 
 // A point in the camera's picture (0..1) to where it lies on the walls (cm), or null.
-export function cameraToCorner(fit, c, q) {
+// past: how far past the walls' outer edges (cm) still counts, as if the walls carried on; such a
+// point is returned where it is, not brought back to the edge.
+export function cameraToCorner(fit, c, q, past = 0) {
   const L = c.left.width, R = c.right.width, H = c.height;
   // Each wall's fit, with a few cm of give at the fold and the outer edges: right at the corner the
   // two fits differ by a little, and a point there mustn't fall between them onto neither wall.
-  const T = 3, inY = p => p.y >= -10 && p.y <= H + 10, a = apply(fit.left, q), b = apply(fit.right, q);
-  const onLeft = inY(a) && a.x >= -T && a.x <= L + T, onRight = inY(b) && b.x >= L - T && b.x <= L + R + T;
+  const T = 3, out = Math.max(T, past), up = Math.max(10, past), inY = p => p.y >= -up && p.y <= H + up, a = apply(fit.left, q), b = apply(fit.right, q);
+  const onLeft = inY(a) && a.x >= -out && a.x <= L + T, onRight = inY(b) && b.x >= L - T && b.x <= L + R + out;
   const p = onLeft && (a.x <= L || !onRight) ? a : onRight ? b : null;
-  return p && { x: Math.min(L + R, Math.max(0, p.x)), y: p.y };
+  return p && (past ? { x: p.x, y: p.y } : { x: Math.min(L + R, Math.max(0, p.x)), y: p.y });
 }
 
 // Where a pointing hand aims: along its index finger (knuckle to tip, carried on past the tip).
@@ -453,7 +456,9 @@ export function createPointer() {
     // finger alone), the full reach for a hand seen side on, less as it points away from the
     // camera; pointing straight at the wall, the fingertip's own shadow is already on the spot.
     const wrist = pt(hand, "wrist") || mcp, hl = dist(wrist, tip), hx = fwx((tip.x - wrist.x) / (hl || 1), t), hy = fwy((tip.y - wrist.y) / (hl || 1), t);
-    const shadow = cameraToCorner(fit, c, sTip), ahead = cameraToCorner(fit, c, { x: sTip.x + hx * 0.05, y: sTip.y + hy * 0.05 });
+    // Near a wall's outer edge, the spot ahead (and a little of the fingertip) is past it: that
+    // only gives the direction, so it counts; the cursor itself is kept on the walls.
+    const shadow = cameraToCorner(fit, c, sTip, REACH_CM), ahead = cameraToCorner(fit, c, { x: sTip.x + hx * 0.05, y: sTip.y + hy * 0.05 }, 80);
     if (!shadow || !ahead) { last = null; return null; }
     const wl = dist(shadow, ahead) || 1, W = c.left.width + c.right.width, out = REACH_CM * Math.min(1, fhl(hl, t) / SIDE_ON);
     const cursor = { x: Math.min(W, Math.max(0, shadow.x + (ahead.x - shadow.x) / wl * out)), y: Math.min(c.height, Math.max(0, shadow.y + (ahead.y - shadow.y) / wl * out)) };

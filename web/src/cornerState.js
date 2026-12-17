@@ -6,8 +6,9 @@ const KEY = "zones-corner", SETUPS = "zones-corner-setups";
 
 // output: brightness 0..1; soft: how far the picture's outer edges fade out (cm); pattern: what
 // "Full picture" shows (grid, white, bars); makeWay: keep the mural off people, moving it around them;
+// chimes, song: how loud each is, 0..1;
 // pointing: "shadow" (the fingertip's shadow is the cursor) or "aim" (along the finger).
-export const defaultOutput = () => ({ brightness: 1, soft: 0, pattern: "grid", makeWay: true, pointing: "shadow" });
+export const defaultOutput = () => ({ brightness: 1, soft: 0, pattern: "grid", makeWay: true, pointing: "shadow", chimes: 0.8, song: 0.5 });
 const MODES = ["frame", "fit", "play", "off"];
 
 export function loadCornerState() {
